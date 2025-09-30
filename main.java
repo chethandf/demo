@@ -13,9 +13,13 @@ import java.net.URI;
 import java.io.File;
 import java.io.IOException;
 import java.util.Random;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 public class Main {
     private static Voice voice;
+    private static final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(1);
 
     static {
         System.setProperty("freetts.voices", "com.sun.speech.freetts.en.us.cmu_us_kal.KevinVoiceDirectory");
@@ -32,6 +36,71 @@ public class Main {
             voice.speak(audio);
         } else {
             System.err.println("Text-to-Speech voice not initialized.");
+        }
+    }
+
+    public static void showHelp() {
+        String help = String.join("\n",
+                "Here are some things you can say:",
+                "- play music",
+                "- open vscode",
+                "- open file manager",
+                "- open gallery",
+                "- open notepad",
+                "- open calculator",
+                "- tell me a joke",
+                "- open youtube",
+                "- open google",
+                "- wikipedia <topic>",
+                "- time",
+                "- weather in <city>",
+                "- set reminder in <N> minutes: <message>",
+                "- exit");
+        System.out.println(help);
+        speak("I have printed a list of commands you can try.");
+    }
+
+    public static void setReminderAfterMinutes(int minutes, String message) {
+        if (minutes <= 0) {
+            speak("Please specify a positive number of minutes.");
+            return;
+        }
+        speak("Setting a reminder in " + minutes + " minutes.");
+        scheduler.schedule(() -> {
+            String reminder = "Reminder: " + (message == null || message.isBlank() ? "Time is up" : message);
+            System.out.println(reminder);
+            speak(reminder);
+        }, minutes, TimeUnit.MINUTES);
+    }
+
+    public static String getWeather(String location) {
+        if (location == null || location.isBlank()) {
+            return "Please provide a city or location.";
+        }
+        try {
+            String encoded = java.net.URLEncoder.encode(location, "UTF-8");
+            URL url = new URL("https://wttr.in/" + encoded + "?format=j1");
+            HttpURLConnection connection = (HttpURLConnection) url.openConnection();
+            connection.setRequestMethod("GET");
+            connection.setConnectTimeout(8000);
+            connection.setReadTimeout(8000);
+
+            try (BufferedReader in = new BufferedReader(new InputStreamReader(connection.getInputStream()))) {
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = in.readLine()) != null) {
+                    sb.append(line);
+                }
+                JSONObject json = new JSONObject(sb.toString());
+                JSONObject current = json.getJSONArray("current_condition").getJSONObject(0);
+                String tempC = current.optString("temp_C", "?");
+                String feelsLike = current.optString("FeelsLikeC", tempC);
+                String desc = current.getJSONArray("weatherDesc").getJSONObject(0).optString("value", "");
+                return "Weather in " + location + ": " + desc + ", " + tempC + "°C (feels like " + feelsLike + "°C).";
+            }
+        } catch (Exception e) {
+            System.err.println("Error fetching weather: " + e.getMessage());
+            return "I couldn't fetch the weather right now.";
         }
     }
 
@@ -198,6 +267,22 @@ public class Main {
                 String joke = getRandomJoke();
                 System.out.println(joke);
                 speak(joke);
+            } else if (query.contains("open notepad")) {
+                try {
+                    new ProcessBuilder("notepad.exe").start();
+                    speak("Opening Notepad.");
+                } catch (IOException e) {
+                    System.err.println("Error opening Notepad: " + e.getMessage());
+                    speak("Could not open Notepad.");
+                }
+            } else if (query.contains("open calculator") || query.contains("open calc")) {
+                try {
+                    new ProcessBuilder("calc.exe").start();
+                    speak("Opening Calculator.");
+                } catch (IOException e) {
+                    System.err.println("Error opening Calculator: " + e.getMessage());
+                    speak("Could not open Calculator.");
+                }
             } else if (query.contains("open youtube")) {
                 speak("What should I search on YouTube?");
                 String search_query = takeCommand().toLowerCase();
@@ -219,9 +304,42 @@ public class Main {
                 speak("According to Wikipedia");
                 System.out.println(results);
                 speak(results);
+            } else if (query.contains("weather")) {
+                String city = query.replace("weather", "").replace("in", "").trim();
+                if (city.isEmpty()) {
+                    speak("For which city?");
+                    city = takeCommand();
+                }
+                String report = getWeather(city);
+                System.out.println(report);
+                speak(report);
+            } else if (query.contains("set reminder")) {
+                // Expected pattern examples:
+                // "set reminder in 10 minutes: stretch"
+                // "set reminder in 1 minute"
+                int minutes = 0;
+                String message = "";
+                try {
+                    String lower = query;
+                    int inIdx = lower.indexOf("in ");
+                    int minIdx = lower.indexOf("minute");
+                    if (inIdx != -1 && minIdx != -1 && minIdx > inIdx + 3) {
+                        String numStr = lower.substring(inIdx + 3, minIdx).replaceAll("[^0-9]", "").trim();
+                        if (!numStr.isEmpty()) {
+                            minutes = Integer.parseInt(numStr);
+                        }
+                    }
+                    int colon = lower.indexOf(":");
+                    if (colon != -1 && colon + 1 < lower.length()) {
+                        message = lower.substring(colon + 1).trim();
+                    }
+                } catch (Exception ignored) {}
+                setReminderAfterMinutes(minutes, message);
             } else if (query.contains("time")) {
                 LocalTime strTime = LocalTime.now();
                 speak("The time is " + strTime.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss")));
+            } else if (query.equals("help") || query.contains("what can you do")) {
+                showHelp();
             } else {
                 speak("I didn't understand that. Please try again.");
             }
